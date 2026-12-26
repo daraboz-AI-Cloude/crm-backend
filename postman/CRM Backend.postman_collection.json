@@ -1,0 +1,128 @@
+{
+  "info": {
+    "name": "CRM Backend",
+    "description": "Проверка создания и чтения клиентов. Для проверки сохранения данных перезапустите сервер между папками Create и Read after restart.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000"
+    },
+    {
+      "key": "clientName",
+      "value": "CRM Postman Demo"
+    },
+    {
+      "key": "clientId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Create",
+      "item": [
+        {
+          "name": "POST /api/clients",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{clientName}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/clients"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const client = pm.response.json();",
+                  "pm.test('В ответе есть ID и имя нового клиента', () => {",
+                  "  pm.expect(client.id).to.match(/^[0-9a-f]{24}$/);",
+                  "  pm.expect(client.name).to.equal(pm.variables.get('clientName'));",
+                  "});",
+                  "pm.test('Location указывает на созданного клиента', () => {",
+                  "  pm.expect(pm.response.headers.get('Location')).to.equal('/api/clients/' + client.id);",
+                  "});",
+                  "if (pm.response.code === 201) pm.collectionVariables.set('clientId', client.id);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Read after restart",
+      "item": [
+        {
+          "name": "GET /api/clients/:id после перезапуска",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/clients/{{clientId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Клиент сохранил исходный ID и имя', () => {",
+                  "  const client = pm.response.json();",
+                  "  pm.expect(client.id).to.equal(pm.variables.get('clientId'));",
+                  "  pm.expect(client.name).to.equal(pm.variables.get('clientName'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "List",
+      "item": [
+        {
+          "name": "GET /api/clients",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/clients"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('В массиве есть созданный клиент', () => {",
+                  "  const clients = pm.response.json();",
+                  "  pm.expect(clients).to.be.an('array');",
+                  "  pm.expect(clients.some(({ id, name }) =>",
+                  "    id === pm.variables.get('clientId') && name === pm.variables.get('clientName')",
+                  "  )).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,15 +1,20 @@
 import { once } from 'node:events';
 import express, { type ErrorRequestHandler, type RequestHandler } from 'express';
-import { MongoClient, ObjectId, type Collection, type WithId } from 'mongodb';
+import { createConnection, isObjectIdOrHexString, Schema, Types, type Model } from 'mongoose';
 
 interface ClientDocument {
   name: string;
 }
 
+const clientSchema = new Schema<ClientDocument>(
+  { name: { type: String, required: true, trim: true } },
+  { versionKey: false, autoCreate: false, autoIndex: false, bufferCommands: false },
+);
+
 const host = '127.0.0.1';
 const port = 3000;
 
-function toClient({ _id, name }: WithId<ClientDocument>) {
+function toClient({ _id, name }: ClientDocument & { _id: Types.ObjectId }) {
   return { id: _id.toHexString(), name };
 }
 
@@ -17,17 +22,18 @@ function readName(value: unknown) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function createApp(clients: Collection<ClientDocument>) {
+function createApp(clients: Model<ClientDocument>) {
   const app = express();
   const parseJson = express.json();
+  app.disable('x-powered-by');
 
   app.param('id', (_req, res, next, id: string) => {
-    if (!ObjectId.isValid(id)) {
+    if (!isObjectIdOrHexString(id)) {
       res.status(400).json({ error: 'Некорректный ID клиента.' });
       return;
     }
 
-    res.locals.clientId = new ObjectId(id);
+    res.locals.clientId = new Types.ObjectId(id);
     next();
   });
 
@@ -36,12 +42,12 @@ function createApp(clients: Collection<ClientDocument>) {
   });
 
   app.get('/api/clients', async (_req, res) => {
-    const documents = await clients.find().sort({ _id: 1 }).toArray();
+    const documents = await clients.find().select('name').sort({ _id: 1 }).lean();
     res.status(200).json(documents.map(toClient));
   });
 
   app.get('/api/clients/:id', async (_req, res) => {
-    const client = await clients.findOne({ _id: res.locals.clientId });
+    const client = await clients.findById(res.locals.clientId).select('name').lean();
     if (!client) {
       res.status(404).json({ error: 'Клиент не найден.' });
       return;
@@ -57,8 +63,7 @@ function createApp(clients: Collection<ClientDocument>) {
       return;
     }
 
-    const { insertedId } = await clients.insertOne({ name });
-    const client = toClient({ _id: insertedId, name });
+    const client = toClient(await clients.create({ name }));
     res.location(`/api/clients/${client.id}`).status(201).json(client);
   });
 
@@ -69,11 +74,11 @@ function createApp(clients: Collection<ClientDocument>) {
       return;
     }
 
-    const client = await clients.findOneAndUpdate(
-      { _id: res.locals.clientId },
+    const client = await clients.findByIdAndUpdate(
+      res.locals.clientId,
       { $set: { name } },
-      { returnDocument: 'after' },
-    );
+      { returnDocument: 'after', runValidators: true },
+    ).select('name').lean();
 
     if (!client) {
       res.status(404).json({ error: 'Клиент не найден.' });
@@ -133,12 +138,17 @@ async function start() {
     return;
   }
 
-  const mongo = new MongoClient(uri, { serverSelectionTimeoutMS: 10_000 });
+  const mongo = createConnection(uri, {
+    dbName: 'mogdb',
+    serverSelectionTimeoutMS: 10_000,
+    tls: true,
+    tlsAllowInvalidCertificates: false,
+    tlsAllowInvalidHostnames: false,
+  });
   try {
-    const database = mongo.db('mogdb');
-    await database.command({ ping: 1 });
+    await mongo.asPromise();
 
-    const clients = database.collection<ClientDocument>('clients');
+    const clients = mongo.model('Client', clientSchema, 'clients');
     const server = createApp(clients).listen(port, host);
     await once(server, 'listening');
     console.log(`CRM API запущен на http://${host}:${port}`);
